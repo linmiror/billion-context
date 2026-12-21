@@ -5797,22 +5797,27 @@ export async function pipePluginResponsesWithStrip(
                             if (citeEvent(evOut)) rebuild = true;
                         }
                         if (type !== "response.completed") reply?.discard();
-                        if (type === "response.completed" && !replySaved) { replySaved = true; reply?.save(); }
-                        // #9054: the wire anchor rides its own message item just BEFORE
-                        // the terminal event, so the client's incremental cut forks at the
-                        // ledger's real last row whatever the reply's content type. A reply
-                        // ending on a tool-call / reasoning part carries no text and no res
-                        // tag, so without this anchor the next request's probe forks stale
-                        // (the res tag sticks on the last TEXT row — stale-anchor 500 on
-                        // every resend). Mirrors core.ts streaming emitText(anchorTag) and
-                        // the chat pipe's synthetic tail (#9051); this responses plugin pipe
-                        // was the one emission site #9041 missed, so dsh/opencode/pi/omp IR
-                        // streaming all cut stale. cite=false: the anchor is a bili-rendered
-                        // control tag, never a reply part to capture or cite.
-                        if (type === "response.completed" && !replyDropped && !reply?.discarded) {
-                            const anchorTag = reply?.anchorTag() ?? null;
-                            if (anchorTag !== null) {
-                                await write(buildMessageItemSequence(`msg-bili-anchor-${Date.now()}`, maxOutputIndex + 1, anchorTag).toString("utf8"), false);
+                        if (type === "response.completed" && !replySaved) {
+                            replySaved = true;
+                            reply?.save();
+                            // #9054: the wire anchor rides its own message item just BEFORE
+                            // the terminal event, so the client's incremental cut forks at the
+                            // ledger's real last row whatever the reply's content type. A reply
+                            // ending on a tool-call / reasoning part carries no text and no res
+                            // tag, so without this anchor the next request's probe forks stale
+                            // (the res tag sticks on the last TEXT row — stale-anchor 500 on
+                            // every resend). Mirrors core.ts streaming emitText(anchorTag) and
+                            // the chat pipe's synthetic tail (#9051); this responses plugin pipe
+                            // was the one emission site #9041 missed, so dsh/opencode/pi/omp IR
+                            // streaming all cut stale. cite=false: the anchor is a bili-rendered
+                            // control tag, never a reply part to capture or cite. Nested inside
+                            // the !replySaved guard so a rule-violating upstream that repeats
+                            // response.completed emits the anchor exactly once per stream.
+                            if (!replyDropped && !reply?.discarded) {
+                                const anchorTag = reply?.anchorTag() ?? null;
+                                if (anchorTag !== null) {
+                                    await write(buildMessageItemSequence(`msg-bili-anchor-${Date.now()}`, maxOutputIndex + 1, anchorTag).toString("utf8"), false);
+                                }
                             }
                         }
                         await write(rebuild ? rebuildEvent(rawEvent, evOut) : rawEvent + "\n\n", false);

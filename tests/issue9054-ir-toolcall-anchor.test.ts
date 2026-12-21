@@ -120,6 +120,32 @@ function textTurn(): string[] {
     ];
 }
 
+// A mixed text+tool-call turn: a message item at output_index 0, then a
+// function_call item at output_index 1. save() books TWO res rows in wire
+// order; the anchor must name the LAST one (the tool-call row — the B-1
+// wire-order behavior) and take the slot after the highest upstream item.
+function mixedTurn(): string[] {
+    const msgId = "msg_1";
+    const fcId = "fc_stub_r1";
+    const args = JSON.stringify({ path: "corpus5.md" });
+    const msgItem = { type: "message", id: msgId, role: "assistant", content: [{ type: "output_text", text: "let me look" }] };
+    const fcDone = { type: "function_call", id: fcId, call_id: "call_stub_r1", name: "read", arguments: args, status: "completed" };
+    return [
+        sse("response.created", { response: { id: "resp_1", status: "in_progress", output: [] } }),
+        sse("response.output_item.added", { output_index: 0, item: { type: "message", id: msgId, role: "assistant", content: [] } }),
+        sse("response.content_part.added", { item_id: msgId, output_index: 0, content_index: 0, part: { type: "output_text", text: "" } }),
+        sse("response.output_text.delta", { item_id: msgId, output_index: 0, content_index: 0, delta: "let me look" }),
+        sse("response.output_text.done", { item_id: msgId, output_index: 0, content_index: 0, text: "let me look" }),
+        sse("response.content_part.done", { item_id: msgId, output_index: 0, content_index: 0, part: { type: "output_text", text: "let me look" } }),
+        sse("response.output_item.done", { output_index: 0, item: msgItem }),
+        sse("response.output_item.added", { output_index: 1, item: { type: "function_call", id: fcId, call_id: "call_stub_r1", name: "read", arguments: "" } }),
+        sse("response.function_call_arguments.delta", { item_id: fcId, output_index: 1, delta: args }),
+        sse("response.function_call_arguments.done", { item_id: fcId, output_index: 1, arguments: args }),
+        sse("response.output_item.done", { output_index: 1, item: fcDone }),
+        sse("response.completed", { response: { id: "resp_1", status: "completed", output: [msgItem, fcDone], usage: { input_tokens: 10, output_tokens: 5 } } }),
+    ];
+}
+
 function anchorDeltaFrame(raw: string): Record<string, unknown> | undefined {
     return frames(raw).find((ev) => ev["type"] === "response.output_text.delta" && typeof ev["delta"] === "string" && (ev["delta"] as string).includes("bili-anchor"));
 }
@@ -165,6 +191,38 @@ test("#9054: a text-ending IR turn also emits the wire anchor (consistency)", as
     const anchor = anchorDeltaFrame(raw);
     assert.ok(anchor, "a booked text turn emits the wire anchor too");
     assert.equal(anchor["delta"], reply.anchorTag());
+    store.closeQuietly();
+});
+
+test("#9054: a mixed text+tool-call turn anchors on the LAST (tool-call) row, output_index = maxOutputIndex+1", async () => {
+    const store = new SessionStore({ dir: path.join(dir, "s-mixed"), enabled: true, debounceMs: 15 });
+    _setStoreForTest(store);
+    const st = store.egressOpLogStore()!;
+    const session = makeSession("sess-9054-mixed");
+    const handle = prepareTurn(st, session.id, [M("m1", "read corpus5")], "tail-9054-mixed", 1000);
+    const reply = createHandoffReply(session, () => true, "responses", handle);
+
+    const out: string[] = [];
+    await pipePluginResponsesWithStrip(streamOf(mixedTurn()), makeRes(out), session, undefined, undefined, undefined, undefined, undefined, undefined, reply);
+
+    const raw = out.join("");
+    const fs2 = frames(raw);
+    const terminalIdx = fs2.findIndex((ev) => ev["type"] === "response.completed");
+    assert.ok(terminalIdx >= 0, "terminal event present");
+    const anchor = anchorDeltaFrame(raw);
+    assert.ok(anchor, "a mixed turn emits a wire anchor");
+    const anchorIdx = fs2.indexOf(anchor);
+    assert.ok(anchorIdx < terminalIdx, "the anchor rides BEFORE response.completed");
+    // finding 6.2: message@0 + function_call@1 => the anchor takes output_index 2
+    assert.equal(anchor["output_index"], 2, "the anchor takes the slot after the highest upstream item (maxOutputIndex+1)");
+    // finding 6.1: the anchor names the LAST booked row — the tool-call row, not the text row
+    const view = st.egressStateView(session.id);
+    const resRows = view.filter((r) => r.direction === "res");
+    assert.ok(resRows.length >= 2, "text + tool-call booked two res rows");
+    const lastRid = resRows.at(-1)!.rid!;
+    const anchorRid = /bili-anchor rid="(\d+)"/.exec(anchor["delta"] as string)![1];
+    assert.equal(Number(anchorRid), lastRid, "the anchor names the LAST booked row — the tool-call row, not the text row");
+    assert.equal(anchor["delta"], reply.anchorTag(), "anchor delta === reply.anchorTag()");
     store.closeQuietly();
 });
 
