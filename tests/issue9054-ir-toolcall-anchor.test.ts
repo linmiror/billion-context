@@ -176,6 +176,34 @@ test("#9054: a tool-call-ending IR turn emits the wire anchor before the termina
     store.closeQuietly();
 });
 
+// finding 6.3: the anchor rides the wire with write(frame, false) (cite=false),
+// so it bypasses mapReplyEvents/captureDoneEvent and must NOT become a captured
+// reply part. Observable: a tool-call turn books exactly ONE res row (the
+// tool-call); a leaked anchor would add a second row whose bytes carry the
+// anchor text (and would double-book the ledger). Pins the cite=false contract
+// at the pipe level (the gate cell only covers it end-to-end).
+test("#9054: the anchor is NOT captured as a reply part / booked row (cite=false)", async () => {
+    const store = new SessionStore({ dir: path.join(dir, "s-cite"), enabled: true, debounceMs: 15 });
+    _setStoreForTest(store);
+    const st = store.egressOpLogStore()!;
+    const session = makeSession("sess-9054-cite");
+    const handle = prepareTurn(st, session.id, [M("m1", "read corpus5")], "tail-9054-cite", 1000);
+    const reply = createHandoffReply(session, () => true, "responses", handle);
+
+    const out: string[] = [];
+    await pipePluginResponsesWithStrip(streamOf(toolCallTurn()), makeRes(out), session, undefined, undefined, undefined, undefined, undefined, undefined, reply);
+
+    const raw = out.join("");
+    const anchor = anchorDeltaFrame(raw);
+    assert.ok(anchor, "the anchor rides the wire");
+    const resRows = st.egressStateView(session.id).filter((r) => r.direction === "res");
+    assert.equal(resRows.length, 1, "a tool-call turn books exactly one res row — the anchor is not captured (cite=false)");
+    assert.ok(!resRows.some((r) => (r.bytes ?? "").includes("bili-anchor")), "no booked row carries the anchor text — cite=false keeps it out of the reply");
+    const anchorRid = /bili-anchor rid="(\d+)"/.exec(anchor["delta"] as string)![1];
+    assert.equal(resRows[0].rid, Number(anchorRid), "the anchor names the one booked tool-call row");
+    store.closeQuietly();
+});
+
 test("#9054: a text-ending IR turn also emits the wire anchor (consistency)", async () => {
     const store = new SessionStore({ dir: path.join(dir, "s-text"), enabled: true, debounceMs: 15 });
     _setStoreForTest(store);
