@@ -5808,7 +5808,7 @@ export async function pipePluginResponsesWithStrip(
                             // (the res tag sticks on the last TEXT row — stale-anchor 500 on
                             // every resend). Mirrors core.ts streaming emitText(anchorTag) and
                             // the chat pipe's synthetic tail (#9051); this responses plugin pipe
-                            // was the one emission site #9041 missed, so dsh/opencode/pi/omp IR
+                            // was the one STREAMING emission site #9041 missed (the non-streaming pipePluginJson path carries a parallel pre-existing gap, tracked separately), so dsh/opencode/pi/omp IR
                             // streaming all cut stale. cite=false: the anchor is a bili-rendered
                             // control tag, never a reply part to capture or cite. Nested inside
                             // the !replySaved guard so a rule-violating upstream that repeats

@@ -277,3 +277,33 @@ test("#9054: a failed IR turn emits no anchor (reply discarded)", async () => {
     assert.ok(!out.join("").includes("bili-anchor"), "a failed turn is discarded => no anchor");
     store.closeQuietly();
 });
+
+// review round-2 nit: the !replySaved once-per-stream guard needs a regression
+// pin. A rule-violating upstream that repeats response.completed must emit the
+// anchor EXACTLY once — the guard nesting (src/plugin.ts, the anchor block sits
+// inside `if (... && !replySaved)`) is what makes that true. Without the pin, a
+// future refactor could drop the guard and double-emit / double-book silently.
+test("#9054: a repeated response.completed emits the anchor exactly once (once-per-stream guard)", async () => {
+    const store = new SessionStore({ dir: path.join(dir, "s-dup"), enabled: true, debounceMs: 15 });
+    _setStoreForTest(store);
+    const st = store.egressOpLogStore()!;
+    const session = makeSession("sess-9054-dup");
+    const handle = prepareTurn(st, session.id, [M("m1", "read corpus5")], "tail-9054-dup", 1000);
+    const reply = createHandoffReply(session, () => true, "responses", handle);
+
+    // tool-call turn, then a SECOND response.completed (rule-violating upstream).
+    const dup = toolCallTurn();
+    dup.push(dup[dup.length - 1]); // repeat the terminal completed frame
+    const out: string[] = [];
+    await pipePluginResponsesWithStrip(streamOf(dup), makeRes(out), session, undefined, undefined, undefined, undefined, undefined, undefined, reply);
+
+    const raw = out.join("");
+    const fs2 = frames(raw);
+    const completedCount = fs2.filter((ev) => ev["type"] === "response.completed").length;
+    const anchorFrames = fs2.filter((ev) => ev["type"] === "response.output_text.delta" && typeof ev["delta"] === "string" && (ev["delta"] as string).includes("bili-anchor"));
+    assert.equal(completedCount, 2, "both response.completed frames are processed — the loop does not stop at the first terminal");
+    assert.equal(anchorFrames.length, 1, "the anchor is emitted EXACTLY once despite the repeated terminal (!replySaved guard)");
+    const resRows = st.egressStateView(session.id).filter((r) => r.direction === "res");
+    assert.equal(resRows.length, 1, "the repeated terminal does not book a second res row");
+    store.closeQuietly();
+});
