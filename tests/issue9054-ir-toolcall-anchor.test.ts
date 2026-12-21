@@ -6,8 +6,8 @@
 // TEXT row while the ledger's last res row has advanced to the tool-call row —
 // stale-anchor 500 on the next request (dsh-IR-IR-S0-CB). Mirrors the streaming
 // kernel loop's emitText(anchorTag) (core.ts, #9041) and the chat pipe's
-// synthetic tail (#9051); the responses plugin pipe was the one emission site
-// #9041 missed.
+// synthetic tail (#9051); the responses plugin pipe was the one STREAMING
+// emission site #9041 missed.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
